@@ -89,7 +89,7 @@ export function RankBars({ rows, kind, name, diverging }: { rows: BarDatum[]; ki
 export interface Series { key: string; name: string; color: string }
 
 /** Time-bucketed columns. Buckets with no records simply do not appear. */
-export function PeriodBars({ rows, series, stacked, name }: { rows: Record<string, string | number>[]; series: Series[]; stacked?: boolean; name: string }) {
+export function PeriodBars({ rows, series, stacked, name, diverging, onPick }: { rows: Record<string, string | number>[]; series: Series[]; stacked?: boolean; name: string; diverging?: boolean; onPick?: (period: string) => void }) {
   const f = useFmt();
   return (
     <div style={{ height: 260 }} role="img" aria-label={`${name}. Exact figures are in the data table.`}>
@@ -100,7 +100,13 @@ export function PeriodBars({ rows, series, stacked, name }: { rows: Record<strin
           <YAxis tick={axis} stroke="var(--axis)" width={52} tickFormatter={(v: number) => (f.hide ? '' : moneyTick(v))} />
           <Tooltip cursor={{ fill: 'var(--hover)' }} content={<Tip fmt={(v) => f.money(String(v))} />} />
           {series.length > 1 && <Legend wrapperStyle={{ fontSize: 12 }} formatter={(v) => <span style={{ color: 'var(--text)' }}>{v}</span>} />}
-          {series.map((s, i) => <Bar key={s.key} dataKey={s.key} name={s.name} fill={s.color} stackId={stacked ? 'a' : undefined} radius={!stacked || i === series.length - 1 ? [4, 4, 0, 0] : 0} maxBarSize={32} isAnimationActive={false} />)}
+          {diverging && <ReferenceLine y={0} stroke="var(--axis)" />}
+          {series.map((s, i) => (
+            <Bar key={s.key} dataKey={s.key} name={s.name} fill={s.color} stackId={stacked ? 'a' : undefined} radius={!stacked || i === series.length - 1 ? [4, 4, 0, 0] : 0} maxBarSize={32} isAnimationActive={false}
+              cursor={onPick ? 'pointer' : undefined} onClick={onPick ? (d: { payload?: { period?: string | number } }) => d.payload && onPick(String(d.payload.period)) : undefined}>
+              {diverging && rows.map((r) => <Cell key={String(r.period)} fill={Number(r[s.key]) >= 0 ? 'var(--pos-bar)' : 'var(--neg-bar)'} />)}
+            </Bar>
+          ))}
         </BarChart>
       </ResponsiveContainer>
     </div>

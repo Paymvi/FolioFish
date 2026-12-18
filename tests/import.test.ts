@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseDec } from '../src/domain/decimal';
-import { parseCsv, parseDate } from '../src/import/parse';
+import { autoMap, headerNames, parseCsv, parseDate } from '../src/import/parse';
 import { extractAccount, maskAccountsIn, normalizeActivity, normalizePositions, sameAccount } from '../src/import/normalize';
 import { planBatch, removeImport } from '../src/import/plan';
 import { latestSnapshot, portfolio } from '../src/domain/calc';
@@ -44,6 +44,13 @@ describe('CSV structure', () => {
     expect(parseCsv('a', fixture('activity-2026-jan-aug.csv')).fileType).toBe('activity');
     expect(parseCsv('b', fixture('activity-2026-jul-oct.csv')).fileType).toBe('activity');
     expect(parseCsv('c', 'Run Date,Action,Symbol,Quantity,Amount ($)\n01/02/2026,YOU BOUGHT X,ABC,1,-5\n').fileType).toBe('activity');
+  });
+
+  it('reads tab-separated activity exports', () => {
+    const p = parseCsv('t', 'Run Date\tAccount\tAccount Number\tAction\tSymbol\tDescription\tType\tPrice ($)\tQuantity\tCommission ($)\tFees ($)\tAccrued Interest ($)\tAmount ($)\tSettlement Date\n01/02/2026\tIndividual\tX12345678\tYOU BOUGHT ACME\tABC\tACME CORP\tCash\t5\t2\t\t\t\t-10\t01/05/2026\n');
+    expect(p.fileType).toBe('activity');
+    const r = normalizeActivity(p, p.headerRow!, autoMap(headerNames(p.rows[p.headerRow!]), 'activity')).rows[0];
+    expect([r.date, r.accountId, r.symbol, r.price, r.quantity, r.amount]).toEqual(['2026-01-02', 'X12345678', 'ABC', '5', '2', '-10']);
   });
 
   it('accepts the "Cost Basis" header variation and maps it', () => {

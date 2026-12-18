@@ -243,7 +243,7 @@ export function ImportPage() {
           <p><strong>Drop Fidelity CSV files here</strong></p>
           <p className="muted small">Positions and activity/history exports. Several at once is fine. Files are read in this browser and never uploaded.</p>
           <button type="button" className="btn primary" onClick={() => input.current?.click()}>Choose files</button>
-          <input ref={input} className="sr-only" type="file" accept=".csv,text/csv" multiple aria-label="Choose CSV files" tabIndex={-1} onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ''; }} />
+          <input ref={input} className="sr-only" type="file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values" multiple aria-label="Choose CSV files" tabIndex={-1} onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ''; }} />
         </div>
       )}
       {entries.map((e, i) => <FileReview key={e.id} e={e} plan={batch.plans[i]} update={update(e.id)} remove={() => setEntries((es) => es.filter((x) => x.id !== e.id))} />)}

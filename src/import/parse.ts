@@ -118,7 +118,7 @@ export function parseCsv(fileName: string, input: string): ParsedFile {
   const base = { fileName, fileHash: hash(text), sourceDate: null, periodHint: null };
   if (!text.trim()) return { ...base, rows: [], headerRow: null, fileType: null, error: 'The file is empty.' };
   if (text.includes('\u0000')) return { ...base, rows: [], headerRow: null, fileType: null, error: 'This does not look like a text CSV file.' };
-  const rows = Papa.parse<string[]>(text, { header: false, skipEmptyLines: false, delimiter: ',' }).data;
+  const rows = Papa.parse<string[]>(text, { header: false, skipEmptyLines: false, delimitersToGuess: [',', '\t'] }).data;
   const found = detect(rows);
   return {
     ...base, rows,

@@ -358,3 +358,79 @@ export function attribution(data: AppData, startSnap: Snapshot | null, endSnap: 
   const pendingChange = sub(sub(b.total.value, b.valuation.beforePending), sub(a.total.value, a.valuation.beforePending))!;
   return { available: true, startValue: a.total.value!, endValue: b.total.value!, change, netExternal: net, pendingChange, remainder: sub(sub(change, net), pendingChange)!, start: startSnap.asOf, end: endSnap.asOf };
 }
+
+export const MARKET_RATE = '0.10'; // the user's assumed yearly market return
+
+/** Grows `amount` at `rate` per year from `from` to `to` (YYYY-MM-DD), compounded by exact days. */
+export const grow = (amount: string, from: string, to: string, rate = MARKET_RATE) =>
+  D(amount).times(D(1).plus(rate).pow(D(Date.parse(to) - Date.parse(from)).div(86400000 * 365.25)));
+
+export interface SaleGain {
+  txn: Txn; gain: string; basis: 'reported' | 'imported buys' | 'broker average cost';
+  /** The imported buys behind this sale: its share of each buy's cost, on that buy's date. Null when buy dates are unknown. */
+  lots: { date: string; cost: string }[] | null;
+  /** Profit had the same cost gone into the market on each buy date and been sold `today`. */
+  marketGain: string | null;
+}
+
+/**
+ * Profit per settled sale, average-cost method: proceeds − shares sold × average cost per share.
+ * Average cost comes from imported buys/reinvestments, else from the broker's Average Cost Basis in the
+ * latest positions import on or before the sale. A reported realized gain always wins.
+ * shortcut: average cost, not the broker's lot method (FIFO/specific lot), so it can differ from the tax form; upgrade if lot data is ever imported.
+ */
+export function saleGains(data: Pick<AppData, 'transactions' | 'snapshots'>, today = new Date().toISOString().slice(0, 10)): { gains: SaleGain[]; unknown: Txn[] } {
+  const rank = (t: Txn) => (t.category === 'sell' ? 1 : 0); // same-day buys count before sells
+  const txns = data.transactions
+    .filter((t) => t.date && !t.pending && t.currency === BASE_CURRENCY && t.symbol && ['buy', 'reinvestment', 'sell'].includes(t.category))
+    .sort((a, b) => a.date!.localeCompare(b.date!) || rank(a) - rank(b));
+  // Average cost: a sale takes the same fraction of every buy still held.
+  const held = new Map<string, { qty: Decimal; lots: { date: string; cost: Decimal }[] }>();
+  const snaps = sortedSnapshots(data);
+  const gains: SaleGain[] = [];
+  const unknown: Txn[] = [];
+  for (const t of txns) {
+    const k = `${t.accountId}|${t.symbol}`;
+    const h = held.get(k) ?? { qty: D(0), lots: [] };
+    held.set(k, h);
+    const qty = t.quantity === null ? null : D(t.quantity).abs();
+    if (t.category !== 'sell') {
+      if (qty && t.amount !== null) { h.qty = h.qty.plus(qty); h.lots.push({ date: t.date!, cost: D(t.amount).abs() }); }
+      continue;
+    }
+    const share = qty && !qty.isZero() && h.qty.gte(qty) ? qty.div(h.qty) : null;
+    const parts = share ? h.lots.map((l) => ({ date: l.date, cost: l.cost.times(share) })) : null;
+    const cost = parts ? parts.reduce((n, l) => n.plus(l.cost), D(0)) : null;
+    const lots = parts && parts.map((l) => ({ date: l.date, cost: l.cost.toFixed() }));
+    const marketGain = parts && parts.reduce((n, l) => n.plus(grow(l.cost.toFixed(), l.date, today)), D(0)).minus(cost!).toDecimalPlaces(2).toFixed();
+    if (t.realizedGain !== null) gains.push({ txn: t, gain: t.realizedGain, basis: 'reported', lots, marketGain });
+    else if (cost && t.amount !== null) gains.push({ txn: t, gain: D(t.amount).minus(cost).toDecimalPlaces(2).toFixed(), basis: 'imported buys', lots, marketGain });
+    else {
+      const snapAvg = snaps.filter((s) => s.accountId === t.accountId && s.asOf <= t.date!).at(-1)?.positions.find((p) => p.symbol === t.symbol)?.avgCost ?? null;
+      if (qty && t.amount !== null && snapAvg !== null) gains.push({ txn: t, gain: D(t.amount).minus(qty.times(snapAvg)).toDecimalPlaces(2).toFixed(), basis: 'broker average cost', lots: null, marketGain: null });
+      else unknown.push(t);
+    }
+    if (share) { h.qty = h.qty.minus(qty!); h.lots.forEach((l) => { l.cost = l.cost.minus(l.cost.times(share)); }); }
+    else { h.qty = D(0); h.lots = []; }
+  }
+  return { gains, unknown };
+}
+
+/**
+ * Average yearly return (money-weighted, IRR) of sold shares: each buy's cost goes out on its date,
+ * each sale's proceeds (cost + profit) come back on the sale date. Percent, or null when it cannot be solved.
+ */
+export function yearlyReturn(gains: SaleGain[]): string | null {
+  const flows = gains.filter((g) => g.lots && g.txn.date).flatMap((g) => {
+    const cost = g.lots!.reduce((n, l) => n.plus(l.cost), D(0));
+    return [...g.lots!.map((l) => ({ date: l.date, amount: -Number(l.cost) })), { date: g.txn.date!, amount: cost.plus(g.gain).toNumber() }];
+  });
+  if (!flows.some((f) => f.amount < 0) || !flows.some((f) => f.amount > 0)) return null;
+  const t0 = Math.min(...flows.map((f) => Date.parse(f.date)));
+  const years = flows.map((f) => (Date.parse(f.date) - t0) / (86400000 * 365.25));
+  const npv = (r: number) => flows.reduce((n, f, i) => n + f.amount / (1 + r) ** years[i], 0);
+  let lo = -0.9999, hi = 1e6; // NPV falls as the rate rises for buy-then-sell flows
+  if (npv(lo) * npv(hi) > 0) return null;
+  for (let i = 0; i < 200; i++) { const mid = (lo + hi) / 2; if (npv(lo) * npv(mid) <= 0) hi = mid; else lo = mid; }
+  return D((lo + hi) / 2).times(100).toDecimalPlaces(2).toFixed();
+}
